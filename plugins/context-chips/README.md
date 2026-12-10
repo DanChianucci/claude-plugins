@@ -15,8 +15,9 @@ The limit bars read the account's rate-limit windows, so they show `—` off a s
 
 ## Install
 
-From a terminal session, with this repository added as a marketplace:
+In a Claude Code session, add the marketplace once, then install the plugin:
 
 ```
-/plugin install context-chips --marketplace <owner>/<repo>
+/plugin marketplace add DanChianucci/claude-plugins
+/plugin install context-chips@dan-plugins
 ```
