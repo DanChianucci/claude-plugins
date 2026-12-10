@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "dan-plugins",
+  "description": "Personal Claude Code plugin marketplace for Dan Chianucci.",
+  "owner": {
+    "name": "Dan Chianucci"
+  },
+  "plugins": [
+    {
+      "name": "context-chips",
+      "source": "./plugins/context-chips",
+      "description": "A row above the prompt showing context fill, cache state and session cost, with 5-hour and weekly limit bars."
+    }
+  ]
+}

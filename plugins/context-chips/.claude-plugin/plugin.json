@@ -1,0 +1,9 @@
+{
+  "name": "context-chips",
+  "version": "0.1.0",
+  "description": "A row above the prompt showing context fill, cache state and session cost, with 5-hour and weekly limit bars.",
+  "author": {
+    "name": "Dan Chianucci"
+  },
+  "types": "./types/index.d.ts"
+}
