@@ -97,13 +97,13 @@ const colorKey = (f: number | null) =>
   f == null ? 'inactive' : f < 50 ? 'success' : f < 80 ? 'warning' : f < 90 ? 'orange' : 'error'
 
 // A limit's color by how far ahead of an even pace its use is: green at or behind the pace,
-// orange while ahead by no more than `slack` points of the window, red past that. Without a
+// yellow while ahead by no more than `slack` points of the window, red past that. Without a
 // reset time to pace against, it falls back to the same scale as the context chip.
 const paceColor = (percent: number | null, now: number | null, slack: number) => {
   if (percent == null) return 'inactive'
   if (now == null) return contextColor(percent)
   const ahead = percent - now
-  return ahead <= 0 ? 'success' : ahead <= slack ? ORANGE : 'error'
+  return ahead <= 0 ? 'success' : ahead <= slack ? 'warning' : 'error'
 }
 
 // How many percentage points of a window some hours are.
@@ -117,22 +117,34 @@ const costColor = (usd: number | null) =>
 // no viewBox, so the bar fills the width it is given without stretching its rounded ends or
 // its ticks; heights, radii and line widths stay in pixels.
 // `segments` splits the window into equal parts (5 hours, 7 days) with a tick at each
-// boundary; 0 draws none. `now` is a dot at how far through the window we are.
+// boundary; 0 draws none. `now` lightens the track up to how far through the window we are.
 const barSvg = (percent: number | null, segments: number, fill = '#7fb6c4', now: number | null = null) => {
   const p = Math.min(100, Math.max(0, percent ?? 0))
+  // The part of the window that has already passed is a lighter stretch of the track, under
+  // the fill: a fill that runs past it is ahead of the pace, one that stops short is behind.
+  const passed =
+    now == null
+      ? ''
+      : `<rect x="0" y="4" width="${Math.min(100, Math.max(0, now))}%" height="6" rx="3" fill="#5a6676"/>`
   let body =
     `<rect x="0" y="4" width="100%" height="6" rx="3" fill="#3a4450"/>` +
+    passed +
     `<rect x="0" y="4" width="${p}%" height="6" rx="3" fill="${fill}"/>`
   for (let i = 1; i < segments; i++) {
     const x = `${(100 * i) / segments}%`
     body += `<line x1="${x}" x2="${x}" y1="1" y2="13" stroke="#d5dbe1" stroke-width="2"/>`
   }
+  // A small pointer under the track at "now", so it never covers the fill. A nested svg takes
+  // the percentage position; the triangle inside is in pixels.
   if (now != null) {
     const x = `${Math.min(99, Math.max(1, now))}%`
-    body += `<circle cx="${x}" cy="7" r="5" fill="#ffffff" stroke="#181c23" stroke-width="2"/>`
+    body += `<svg x="${x}" y="11" overflow="visible"><polygon points="-4,6 4,6 0,0" fill="#5a6676"/></svg>`
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="14">${body}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="${barHeight(now)}">${body}</svg>`
 }
+
+// Bars with a pointer need a few pixels more under the track for it.
+const barHeight = (now: number | null) => (now == null ? 14 : 19)
 
 // Theme color names the chips use, as hex for the SVG bar.
 const HEX: Record<string, string> = { success: '#6fcf7f', warning: '#e5c07b', error: '#e06c75', inactive: '#7fb6c4' }
@@ -195,7 +207,7 @@ export const register: Register = on => {
 
     // A thin bar; surfaces with SVG draw it with ticks, the terminal falls back to Progress.
     const svgBar = (percent: number | null, segments: number, color: string, alt: string, now: number | null = null) => (
-      <els.Svg source={barSvg(percent, segments, color, now)} alt={alt} height={14} />
+      <els.Svg source={barSvg(percent, segments, color, now)} alt={alt} height={barHeight(now)} />
     )
 
     const fiveHour = state?.limits.fiveHourPercent ?? null
@@ -207,15 +219,19 @@ export const register: Register = on => {
     // One limit: label and percent on a line (real text, so it never scales), the bar under it.
     // Colored by how far ahead of an even pace its use is (paceColor); the dot is the pace.
     // The bar is a bare Svg that fills whatever width its column has, like the context bar.
-    const limitCol = (label: string, percent: number | null, segments: number, now: number | null, slack: number, width?: string) => (
-      <Box flexDirection="column" {...(width ? { width } : {})}>
-        <Box flexDirection="row" justifyContent="space-between">
-          <Text dimColor>{label}</Text>
-          <Text color={paceColor(percent, now, slack)} bold>{pct(percent)}</Text>
+    const limitCol = (label: string, percent: number | null, segments: number, now: number | null, slack: number, width?: string) => {
+      // The percent text takes the very same hex as the bar, so the two always match.
+      const hex = HEX[paceColor(percent, now, slack)] ?? ORANGE
+      return (
+        <Box flexDirection="column" {...(width ? { width } : {})}>
+          <Box flexDirection="row" justifyContent="space-between">
+            <Text dimColor>{label}</Text>
+            <Text color={hex} bold>{pct(percent)}</Text>
+          </Box>
+          {svgBar(percent, segments, hex, `${label} ${pct(percent)}`, now)}
         </Box>
-        {svgBar(percent, segments, HEX[paceColor(percent, now, slack)] ?? ORANGE, `${label} ${pct(percent)}`, now)}
-      </Box>
-    )
+      )
+    }
 
     // Side by side when each bar would get at least ~25 cells, stacked below that. The columns
     // are percentages of the band (a Box cell is not the same size as bodyColumns counts).
