@@ -14,6 +14,9 @@ export type ChipsState = {
   limits: {
     fiveHourPercent: number | null
     weeklyPercent: number | null
+    /** How far through each window we are, from its reset time; null when unknown. */
+    fiveHourElapsed: number | null
+    weeklyElapsed: number | null
   }
 }
 
