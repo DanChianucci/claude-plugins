@@ -4,6 +4,10 @@ export type ChipsState = {
   context: {
     tokens: number | null
     window: number | null
+    /** Tokens at which auto-compaction starts, inside the window; null when off or not yet known. */
+    compactAt: number | null
+    /** The compaction window in tokens (what /autocompact reports); null when not yet known. */
+    compactWindow: number | null
   }
   /** From the last finished turn; null until a turn has run. */
   cache: ChipsCache | null

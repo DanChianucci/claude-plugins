@@ -24,8 +24,22 @@ function elapsedPercent(limit: unknown, windowMs: number): number | null {
 
 // Pulls the live figures from the session and stores them for the chips to draw.
 // `cache` is passed only when a turn has just finished; otherwise the last one stays.
+// The compaction window and the token count at which auto-compaction runs inside it. They
+// rarely change, so they are read once per load (a local estimate, no API calls) and kept:
+// null when unknown or off, undefined until read.
+let compaction: { window: number | null; at: number | null } | undefined
+
 async function refresh($: EngineInterface, cache?: ChipsCache | null): Promise<boolean> {
   const usage = await $.session.usage()
+  if (compaction === undefined) {
+    try {
+      const full = await $.session.usage({ breakdown: 'summary' })
+      const b = full.context.breakdown
+      compaction = { window: b?.rawMaxTokens ?? null, at: b?.autoCompactThreshold ?? null }
+    } catch {
+      // Try again on the next refresh.
+    }
+  }
   const fiveHour = usage.rateLimits.find(r => r.kind === 'five_hour')
   const weekly = usage.rateLimits.find(r => r.kind === 'seven_day')
 
@@ -34,6 +48,8 @@ async function refresh($: EngineInterface, cache?: ChipsCache | null): Promise<b
       context: {
         tokens: usage.context.tokens ?? null,
         window: usage.context.window ?? null,
+        compactWindow: compaction?.window ?? null,
+        compactAt: compaction?.at ?? null,
       },
       cache: cache !== undefined ? cache : (prev?.cache ?? null),
       session: { usd: usage.cost?.usd ?? null },
@@ -118,12 +134,18 @@ const costColor = (usd: number | null) =>
 // its ticks; heights, radii and line widths stay in pixels.
 // `segments` splits the window into equal parts (5 hours, 7 days) with a tick at each
 // boundary; 0 draws none. `now` lightens the track up to how far through the window we are.
-const barSvg = (percent: number | null, segments: number, fill = '#7fb6c4', now: number | null = null) => {
+const barSvg = (
+  percent: number | null,
+  segments: number,
+  fill = '#7fb6c4',
+  now: number | null = null,
+  shade = true,
+) => {
   const p = Math.min(100, Math.max(0, percent ?? 0))
   // The part of the window that has already passed is a lighter stretch of the track, under
   // the fill: a fill that runs past it is ahead of the pace, one that stops short is behind.
   const passed =
-    now == null
+    now == null || !shade
       ? ''
       : `<rect x="0" y="4" width="${Math.min(100, Math.max(0, now))}%" height="6" rx="3" fill="#5a6676"/>`
   let body =
@@ -145,6 +167,9 @@ const barSvg = (percent: number | null, segments: number, fill = '#7fb6c4', now:
 
 // Bars with a pointer need a few pixels more under the track for it.
 const barHeight = (now: number | null) => (now == null ? 14 : 19)
+
+// This theme draws the 'warning' key as plain text, so Text uses the hex for it instead.
+const textColor = (c: string) => (c === 'warning' ? '#e5c07b' : c)
 
 // Theme color names the chips use, as hex for the SVG bar.
 const HEX: Record<string, string> = { success: '#6fcf7f', warning: '#e5c07b', error: '#e06c75', inactive: '#7fb6c4' }
@@ -195,7 +220,11 @@ export const register: Register = on => {
     const { Box, Button, Progress, Text } = els
 
     const tokens = state?.context.tokens ?? null
-    const windowSize = state?.context.window ?? null
+    // Measure against the compaction window when there is one, else the model's window; the
+    // bar marks where auto-compaction actually starts inside it.
+    const windowSize = state?.context.compactWindow ?? state?.context.window ?? null
+    const compactAtPercent =
+      state?.context.compactAt != null && windowSize ? (100 * state.context.compactAt) / windowSize : null
     const fill = tokens != null && windowSize ? (100 * tokens) / windowSize : null
     const contextText = `${tokens != null ? compact(tokens) : '??'}/${windowSize != null ? compact(windowSize) : 'Max'}`
 
@@ -206,8 +235,8 @@ export const register: Register = on => {
     const usdText = usd != null ? `$${usd.toFixed(2)}` : '—'
 
     // A thin bar; surfaces with SVG draw it with ticks, the terminal falls back to Progress.
-    const svgBar = (percent: number | null, segments: number, color: string, alt: string, now: number | null = null) => (
-      <els.Svg source={barSvg(percent, segments, color, now)} alt={alt} height={barHeight(now)} />
+    const svgBar = (percent: number | null, segments: number, color: string, alt: string, now: number | null = null, shade = true) => (
+      <els.Svg source={barSvg(percent, segments, color, now, shade)} alt={alt} height={barHeight(now)} />
     )
 
     const fiveHour = state?.limits.fiveHourPercent ?? null
@@ -272,13 +301,13 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" rowGap="xs">
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-          <Text color={contextColor(fill)} bold>{contextText}</Text>
+          <Text color={textColor(contextColor(fill))} bold>{contextText}</Text>
           <Box flexDirection="row">
             <Text color={cache.color} bold>{cache.label}</Text>
             {hit != null ? <Text dimColor>{` ${hit}%`}</Text> : null}
           </Box>
           <Box flexDirection="row">
-            <Text color={costColor(usd)} bold>{usdText}</Text>
+            <Text color={textColor(costColor(usd))} bold>{usdText}</Text>
             <Text> </Text>
             <Button
               key="toggle-bars"
@@ -290,7 +319,7 @@ export const register: Register = on => {
         </Box>
         {/* Full-width context bar under the row. */}
         {'Svg' in els ? (
-          svgBar(fill, 0, HEX[colorKey(fill)] ?? ORANGE, `Context ${fill == null ? 'unknown' : Math.round(fill) + '%'} full`)
+          svgBar(fill, 0, HEX[colorKey(fill)] ?? ORANGE, `Context ${fill == null ? 'unknown' : Math.round(fill) + '%'} full`, compactAtPercent, false)
         ) : fill == null ? null : (
           <Progress label="Context" value={fill} max={100} valueText={`${Math.round(fill)}%`} />
         )}
