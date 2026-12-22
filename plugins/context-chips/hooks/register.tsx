@@ -24,20 +24,28 @@ function elapsedPercent(limit: unknown, windowMs: number): number | null {
 
 // Pulls the live figures from the session and stores them for the chips to draw.
 // `cache` is passed only when a turn has just finished; otherwise the last one stays.
-// The compaction window and the token count at which auto-compaction runs inside it. They
-// rarely change, so they are read once per load (a local estimate, no API calls) and kept:
-// null when unknown or off, undefined until read.
+// The compaction window and the token count at which auto-compaction runs inside it: null
+// when unknown or off, undefined until read. Reading them is a local estimate (no API calls)
+// but not free, so mid-turn refreshes reuse the last reading. `compactionStale` asks the next
+// refresh to read them again: set at session start, at each turn's end and whenever a
+// /config row changes. The window can also change outside /config (settings files, the env
+// var, /model), and no event reports that, so the read at each turn's end picks it up.
 let compaction: { window: number | null; at: number | null } | undefined
+let compactionStale = true
 
 async function refresh($: EngineInterface, cache?: ChipsCache | null): Promise<boolean> {
   const usage = await $.session.usage()
-  if (compaction === undefined) {
+  if (compactionStale || compaction === undefined) {
     try {
       const full = await $.session.usage({ breakdown: 'summary' })
       const b = full.context.breakdown
-      compaction = { window: b?.rawMaxTokens ?? null, at: b?.autoCompactThreshold ?? null }
+      compaction = {
+        window: b?.rawMaxTokens ?? null,
+        at: b?.isAutoCompactEnabled === false ? null : (b?.autoCompactThreshold ?? null),
+      }
+      compactionStale = false
     } catch {
-      // Try again on the next refresh.
+      // Keep the last reading and try again on the next refresh.
     }
   }
   const fiveHour = usage.rateLimits.find(r => r.kind === 'five_hour')
@@ -178,6 +186,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // A new session can report nothing yet; keep asking for a few seconds, without
     // holding up session start, until the figures arrive.
+    compactionStale = true
     void (async () => {
       for (let i = 0; i < 8; i++) {
         try {
@@ -205,8 +214,22 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    compactionStale = true
     await refresh($, cacheFrom(e.usage))
     return next(e)
+  })
+
+  // A /config change (the autoCompact toggle among them) can move the compaction window or
+  // threshold: read them again once the change has landed, so the chip and bar follow it.
+  on('config.set', async ($, e, next) => {
+    const res = await next(e)
+    if (!res.deny) {
+      compactionStale = true
+      try {
+        await refresh($)
+      } catch {}
+    }
+    return res
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
